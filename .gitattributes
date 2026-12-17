@@ -1,0 +1,2 @@
+# SQLx checksums the migration bytes on every platform.
+backend/migrations/*.sql text eol=lf
