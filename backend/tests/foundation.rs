@@ -3,50 +3,29 @@ use axum::{
     http::{Request, StatusCode},
 };
 use serde_json::{Value, json};
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions},
-};
+use sqlx::PgPool;
 use supplyloop::{MIGRATOR, api::router, state::AppState};
 use tower::ServiceExt;
-use uuid::Uuid;
+mod common;
 
 // SL:HEALTH. Each run owns a fresh schema inside a dedicated local test database.
 #[tokio::test]
 async fn identity_migrations_and_health() {
-    let url = std::env::var("TEST_DATABASE_URL")
-        .expect("set TEST_DATABASE_URL to a local supplyloop_test database");
-    let options: PgConnectOptions = url.parse().expect("invalid TEST_DATABASE_URL");
-    assert_eq!(options.get_database(), Some("supplyloop_test"));
-    assert!(matches!(
-        options.get_host(),
-        "localhost" | "127.0.0.1" | "::1"
-    ));
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(options.clone())
-        .await
-        .unwrap();
-    let schema = format!("phase0_{}", Uuid::new_v4().simple());
-    sqlx::query(&format!("CREATE SCHEMA {schema}"))
-        .execute(&admin)
-        .await
-        .unwrap();
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .connect_with(options.options([("search_path", schema.as_str())]))
-        .await
-        .unwrap();
+    let db = common::TestDb::new().await;
+    let pool = db.pool.clone();
     MIGRATOR.run(&pool).await.unwrap();
     MIGRATOR.run(&pool).await.unwrap();
     let applied: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success")
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(applied, 1);
+    assert_eq!(applied, 2);
     verify_constraints(&pool).await;
 
-    let app = router(AppState { pool: pool.clone() });
+    let app = router(AppState {
+        pool: pool.clone(),
+        origin: supplyloop::config::BrowserOrigin::parse("http://localhost:5173").unwrap(),
+    });
     let probe = || Request::get("/health").body(Body::empty()).unwrap();
     let response = app.clone().oneshot(probe()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -76,10 +55,7 @@ async fn identity_migrations_and_health() {
             "request_id":id,"details":{"database":"down"}
         }})
     );
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&admin)
-        .await
-        .unwrap();
+    db.finish().await;
 }
 
 async fn rejected(pool: &PgPool, sql: &str, code: &str) {

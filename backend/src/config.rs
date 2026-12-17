@@ -3,6 +3,7 @@ use std::{env, net::SocketAddr, time::Duration};
 use thiserror::Error;
 
 pub struct Config {
+    pub browser_origin: BrowserOrigin,
     pub bind: SocketAddr,
     pub database: PgConnectOptions,
     pub max_connections: u32,
@@ -13,6 +14,31 @@ pub struct Config {
 #[derive(Debug, Error)]
 #[error("{0}")]
 pub struct ConfigError(&'static str);
+
+#[derive(Clone)]
+pub struct BrowserOrigin(String);
+
+impl BrowserOrigin {
+    pub fn parse(value: &str) -> Result<Self, ConfigError> {
+        let error =
+            || ConfigError("APP_ORIGIN must be a canonical HTTPS origin or HTTP loopback origin");
+        let url = url::Url::parse(value).map_err(|_| error())?;
+        if url.origin().ascii_serialization() != value
+            || !(url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))))
+        {
+            return Err(error());
+        }
+        Ok(Self(value.to_owned()))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+    pub fn secure(&self) -> bool {
+        self.0.starts_with("https://")
+    }
+}
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
@@ -51,6 +77,11 @@ impl Config {
             .filter(|n| (1..=100).contains(n))
             .ok_or(ConfigError("DB_MAX_CONNECTIONS must be between 1 and 100"))?;
         Ok(Self {
+            browser_origin: BrowserOrigin::parse(
+                get("APP_ORIGIN")?
+                    .as_deref()
+                    .unwrap_or("http://127.0.0.1:5173"),
+            )?,
             bind,
             database,
             max_connections,
@@ -65,6 +96,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn browser_origin_requires_https_or_exact_loopback_origin() {
+        assert!(
+            BrowserOrigin::parse("https://demo.example")
+                .unwrap()
+                .secure()
+        );
+        assert!(
+            !BrowserOrigin::parse("http://127.0.0.1:5173")
+                .unwrap()
+                .secure()
+        );
+        for invalid in [
+            "null",
+            "*",
+            "http://demo.example",
+            "https://demo.example/path",
+            "https://name@demo.example",
+        ] {
+            assert!(BrowserOrigin::parse(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn validates_settings_without_echoing_secrets() {
         let parse = |url: &str, bind: &str, limit: &str| {
             Config::parse(|key| {
@@ -72,6 +126,7 @@ mod tests {
                     match key {
                         "DATABASE_URL" => url,
                         "API_BIND" => bind,
+                        "APP_ORIGIN" => "http://127.0.0.1:5173",
                         _ => limit,
                     }
                     .to_owned(),

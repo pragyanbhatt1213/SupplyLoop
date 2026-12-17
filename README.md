@@ -1,6 +1,6 @@
 # SupplyLoop
 
-SupplyLoop uses one Rust backend and PostgreSQL for a retail inventory system and a workshop parts system. Phase 0 provides the identity schema and database health endpoint.
+SupplyLoop uses one Rust backend and PostgreSQL for a retail inventory system and a workshop parts system. The API supports health checks, organization registration, cookie sessions and admin-managed staff accounts.
 
 ## Local startup
 
@@ -30,6 +30,21 @@ SQLx records migration checksums and serializes concurrent migrators using a Pos
 Queries use runtime SQLx functions. Compilation requires no database URL or offline query metadata. The integration suite validates SQL against real PostgreSQL. See the [backend integration record](backend/INTEGRATION.md) for the HTTP contract.
 
 ## Checks
+
+### Optional development accounts
+
+From `backend/`, run `cargo run --locked --bin seed_demo` against a loopback `supplyloop_dev` database. First set four distinct local passwords (12–256 bytes) in your ignored root `.env` or process environment.
+
+| Organization | Account | Password variable |
+|---|---|---|
+| Loom Lane Fashion | admin@loomlane.example | DEMO_FASHION_ADMIN_PASSWORD |
+| Loom Lane Fashion | staff@loomlane.example | DEMO_FASHION_STAFF_PASSWORD |
+| Juniper Fleet Workshop | admin@juniperfleet.example | DEMO_FLEET_ADMIN_PASSWORD |
+| Juniper Fleet Workshop | staff@juniperfleet.example | DEMO_FLEET_STAFF_PASSWORD |
+
+Each seed run checks the same four identities and commits both organizations together. Existing passwords are retained. A collision with an existing account aborts the transaction. The API starts independently of this command.
+
+### Local test database
 
 For tests, create a **separate Compose project** from the repository root in a fresh PowerShell terminal. These overrides create a separate named volume, loopback port and database. They reuse the local credentials from your ignored `.env`.
 

@@ -39,10 +39,16 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("could not bind API_BIND: {e}"))?;
     tracing::info!(address = %listener.local_addr().map_err(|e| e.to_string())?, "API listening");
-    axum::serve(listener, router(AppState { pool: pool.clone() }))
-        .with_graceful_shutdown(shutdown())
-        .await
-        .map_err(|e| e.to_string())?;
+    axum::serve(
+        listener,
+        router(AppState {
+            pool: pool.clone(),
+            origin: config.browser_origin,
+        }),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await
+    .map_err(|e| e.to_string())?;
     pool.close().await;
     Ok(())
 }
